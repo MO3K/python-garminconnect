@@ -13,7 +13,7 @@ This example demonstrates the basic usage of python-garminconnect:
 For a comprehensive demo of all available API calls, see demo.py
 
 Dependencies:
-pip3 install garth requests
+pip3 install garth requests python-dotenv
 
 Environment Variables (optional):
 export EMAIL=<your garmin email address>
@@ -30,6 +30,7 @@ from pathlib import Path
 
 import requests
 from garth.exc import GarthException, GarthHTTPError
+from dotenv import load_dotenv
 
 from garminconnect import (
     Garmin,
@@ -37,6 +38,9 @@ from garminconnect import (
     GarminConnectConnectionError,
     GarminConnectTooManyRequestsError,
 )
+
+# Load environment variables from .env file
+load_dotenv()
 
 # Suppress garminconnect library logging to avoid tracebacks in normal operation
 logging.getLogger("garminconnect").setLevel(logging.CRITICAL)
@@ -125,8 +129,8 @@ def safe_api_call(api_method, *args, **kwargs):
 
 def get_credentials():
     """Get email and password from environment or user input."""
-    email = os.getenv("EMAIL")
-    password = os.getenv("PASSWORD")
+    email = os.getenv("EMAIL") or os.getenv("GARMIN_EMAIL")
+    password = os.getenv("PASSWORD") or os.getenv("GARMIN_PASSWORD")
 
     if not email:
         email = input("Login email: ")
@@ -180,7 +184,7 @@ def init_api() -> Garmin | None:
             # Get credentials
             email, password = get_credentials()
 
-            print("� Logging in with credentials...")
+            print("🚀 Logging in with credentials...")
             garmin = Garmin(
                 email=email, password=password, is_cn=False, return_on_mfa=True
             )

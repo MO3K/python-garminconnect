@@ -86,6 +86,10 @@ class Config:
         self.week_start = self.today - timedelta(days=7)
         self.month_start = self.today - timedelta(days=30)
 
+        # Week selection for custom data export
+        # 0 = current week, -1 = last week, -2 = two weeks ago, etc.
+        self.week_offset = 0
+
         # API call settings
         self.default_limit = 100
         self.start = 0
@@ -477,6 +481,15 @@ menu_categories = {
         "options": {
             "1": {"desc": "Get training plans", "key": "get_training_plans"},
             "2": {"desc": "Get training plan by ID", "key": "get_training_plan_by_id"},
+        },
+    },
+    "c": {
+        "name": "📊 Custom Data",
+        "options": {
+            "1": {
+                "desc": "Export all activity splits for selected week",
+                "key": "export_weekly_splits",
+            },
         },
     },
 }
@@ -3309,6 +3322,155 @@ def track_gear_usage_data(api: Garmin) -> None:
         print(f"❌ Error getting gear for track_gear_usage_data: {e}")
 
 
+def export_weekly_splits(api: Garmin) -> None:
+    """Export all activity splits for the selected week."""
+    try:
+        # Calculate week dates based on offset
+        # Monday is considered the start of the week
+        today = datetime.date.today()
+        current_weekday = today.weekday()  # Monday = 0, Sunday = 6
+        
+        # Calculate the Monday of the selected week
+        week_monday = today - datetime.timedelta(days=current_weekday) - datetime.timedelta(weeks=config.week_offset)
+        week_sunday = week_monday + datetime.timedelta(days=6)
+        
+        # Calculate week number
+        week_number = week_monday.isocalendar()[1]
+        year = week_monday.year
+        
+        print(f"\n📊 Exporting activity splits for week {week_number} of {year}")
+        print(f"📅 Date range: {week_monday.isoformat()} to {week_sunday.isoformat()}")
+        print(f"📁 Week offset: {config.week_offset} (0=current, -1=last week, etc.)")
+        
+        # Get all activities for the week
+        activities = api.get_activities_by_date(
+            week_monday.isoformat(),
+            week_sunday.isoformat()
+        )
+        
+        if not activities:
+            print(f"ℹ️ No activities found for week {week_number} of {year}")
+            return
+        
+        # Filter out strength_training and walking activities
+        filtered_activities = []
+        skipped_count = 0
+        for activity in activities:
+            activity_type = activity.get("activityType", {}).get("typeKey", "").lower()
+            if activity_type in ["strength_training", "walking"]:
+                skipped_count += 1
+                continue
+            filtered_activities.append(activity)
+        
+        print(f"📋 Found {len(activities)} activities (filtered out {skipped_count} strength_training/walking)")
+        print(f"📋 Processing {len(filtered_activities)} activities")
+        
+        # Define fields to include in the output
+        SPLIT_FIELDS = [
+            "activity_name",
+            "activity_type",
+            "lapIndex",
+            "intensityType",
+            "distance",
+            "duration",
+            "averageSpeed",
+            "averageHR",
+            "maxHR",
+            "averageRunCadence",
+            "averageBikeCadence",
+            "averagePower",
+            "normalizedPower",
+            "groundContactTime",
+            "strideLength",
+            "verticalRatio",
+            "directWorkoutComplianceScore",
+            "elevationGain"
+        ]
+        
+        # Create data structure for all splits
+        all_splits_data = {
+            "year": year,
+            "week_number": week_number,
+            "week_start": week_monday.isoformat(),
+            "week_end": week_sunday.isoformat(),
+            "week_offset": config.week_offset,
+            "total_activities": len(filtered_activities),
+            "activities": []
+        }
+        
+        # Get splits for each activity
+        for i, activity in enumerate(filtered_activities, 1):
+            activity_id = activity.get("activityId")
+            activity_name = activity.get("activityName", "Unnamed Activity")
+            activity_type = activity.get("activityType", {}).get("typeKey", "unknown")
+            start_time = activity.get("startTimeLocal", "")
+            
+            print(f"  [{i}/{len(filtered_activities)}] Processing: {activity_name}")
+            
+            try:
+                splits_data = api.get_activity_splits(activity_id)
+                
+                # Filter splits to include only specified fields
+                filtered_splits = []
+                if splits_data and isinstance(splits_data, dict) and "lapDTOs" in splits_data:
+                    for split in splits_data["lapDTOs"]:
+                        filtered_split = {}
+                        for field in SPLIT_FIELDS:
+                            if field in split:
+                                filtered_split[field] = split[field]
+                        filtered_splits.append(filtered_split)
+                else:
+                    print(f"      ⚠️ Unexpected splits data format: {type(splits_data)}")
+                
+                activity_data = {
+                    "activity_id": activity_id,
+                    "activity_name": activity_name,
+                    "activity_type": activity_type,
+                    "start_time": start_time,
+                    "splits": filtered_splits
+                }
+                
+                all_splits_data["activities"].append(activity_data)
+                print(f"      ✅ Retrieved {len(filtered_splits)} splits")
+                
+            except Exception as e:
+                print(f"      ❌ Error getting splits: {e}")
+                # Still add activity entry even if splits failed
+                all_splits_data["activities"].append({
+                    "activity_id": activity_id,
+                    "activity_name": activity_name,
+                    "activity_type": activity_type,
+                    "start_time": start_time,
+                    "error": str(e),
+                    "splits": []
+                })
+        
+        # Create year directory
+        year_dir = config.export_dir / str(year)
+        year_dir.mkdir(exist_ok=True)
+        
+        # Save to file
+        filename = f"{week_number}.json"
+        filepath = year_dir / filename
+        
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(all_splits_data, f, indent=2, ensure_ascii=False)
+        
+        print(f"\n✅ Successfully exported {len(all_splits_data['activities'])} activities")
+        print(f"📁 File saved to: {filepath}")
+        
+        # Display summary
+        total_splits = sum(
+            len(a.get("splits", []))
+            for a in all_splits_data["activities"]
+            if a.get("splits")
+        )
+        print(f"📊 Total splits exported: {total_splits}")
+        
+    except Exception as e:
+        print(f"❌ Error exporting weekly splits: {e}")
+
+
 def execute_api_call(api: Garmin, key: str) -> None:
     """Execute an API call based on the key."""
     if not api:
@@ -3767,6 +3929,8 @@ def execute_api_call(api: Garmin, key: str) -> None:
             "disconnect": lambda: disconnect_api(api),
             # GraphQL Queries
             "query_garmin_graphql": lambda: query_garmin_graphql_data(api),
+            # Custom Data
+            "export_weekly_splits": lambda: export_weekly_splits(api),
         }
 
         if key in api_methods:
