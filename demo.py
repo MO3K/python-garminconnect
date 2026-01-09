@@ -3329,9 +3329,9 @@ def export_weekly_splits(api: Garmin) -> None:
         # Monday is considered the start of the week
         today = datetime.date.today()
         current_weekday = today.weekday()  # Monday = 0, Sunday = 6
-        
+
         # Calculate the Monday of the selected week
-        week_monday = today - datetime.timedelta(days=current_weekday) - datetime.timedelta(weeks=config.week_offset)
+        week_monday = today - datetime.timedelta(days=current_weekday) + datetime.timedelta(weeks=config.week_offset)
         week_sunday = week_monday + datetime.timedelta(days=6)
         
         # Calculate week number
@@ -3347,11 +3347,20 @@ def export_weekly_splits(api: Garmin) -> None:
             week_monday.isoformat(),
             week_sunday.isoformat()
         )
-        
+
+        print(f"📋 Raw activities count: {len(activities)}")
+        if activities:
+            print("📋 Sample activities:")
+            for i, act in enumerate(activities[:3]):  # Show first 3
+                act_name = act.get("activityName", "Unknown")
+                act_type = act.get("activityType", {}).get("typeKey", "unknown")
+                act_date = act.get("startTimeLocal", "").split("T")[0] if act.get("startTimeLocal") else "unknown"
+                print(f"  {i+1}. {act_name} ({act_type}) on {act_date}")
+
         if not activities:
             print(f"ℹ️ No activities found for week {week_number} of {year}")
             return
-        
+
         # Filter out strength_training and walking activities
         filtered_activities = []
         skipped_count = 0
@@ -3361,7 +3370,7 @@ def export_weekly_splits(api: Garmin) -> None:
                 skipped_count += 1
                 continue
             filtered_activities.append(activity)
-        
+
         print(f"📋 Found {len(activities)} activities (filtered out {skipped_count} strength_training/walking)")
         print(f"📋 Processing {len(filtered_activities)} activities")
         
@@ -3409,7 +3418,12 @@ def export_weekly_splits(api: Garmin) -> None:
             
             try:
                 splits_data = api.get_activity_splits(activity_id)
-                
+
+                print(f"      📊 Raw splits data type: {type(splits_data)}")
+                if splits_data and isinstance(splits_data, dict):
+                    lap_count = len(splits_data.get("lapDTOs", []))
+                    print(f"      📊 Found {lap_count} laps in splits data")
+
                 # Filter splits to include only specified fields
                 filtered_splits = []
                 if splits_data and isinstance(splits_data, dict) and "lapDTOs" in splits_data:
@@ -3421,7 +3435,7 @@ def export_weekly_splits(api: Garmin) -> None:
                         filtered_splits.append(filtered_split)
                 else:
                     print(f"      ⚠️ Unexpected splits data format: {type(splits_data)}")
-                
+
                 activity_data = {
                     "activity_id": activity_id,
                     "activity_name": activity_name,
@@ -3429,10 +3443,10 @@ def export_weekly_splits(api: Garmin) -> None:
                     "start_time": start_time,
                     "splits": filtered_splits
                 }
-                
+
                 all_splits_data["activities"].append(activity_data)
                 print(f"      ✅ Retrieved {len(filtered_splits)} splits")
-                
+
             except Exception as e:
                 print(f"      ❌ Error getting splits: {e}")
                 # Still add activity entry even if splits failed
