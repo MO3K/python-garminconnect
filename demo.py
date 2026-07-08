@@ -3325,6 +3325,26 @@ def track_gear_usage_data(api: Garmin) -> None:
 def export_weekly_splits(api: Garmin) -> None:
     """Export all activity splits for the selected week."""
     try:
+        def round_one_decimal(value: Any) -> Any:
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, int | float):
+                if float(value).is_integer():
+                    return int(value)
+                return round(float(value), 1)
+            return value
+
+        def speed_mps_to_pace_str(speed_mps: Any) -> Any:
+            if not isinstance(speed_mps, int | float) or speed_mps <= 0:
+                return None
+            pace_min_per_km = (1000 / float(speed_mps)) / 60
+            minutes = int(pace_min_per_km)
+            seconds = int(round((pace_min_per_km - minutes) * 60))
+            if seconds == 60:
+                minutes += 1
+                seconds = 0
+            return f"{minutes}:{seconds:02d}"
+
         # Calculate week dates based on offset
         # Monday is considered the start of the week
         today = datetime.date.today()
@@ -3382,7 +3402,7 @@ def export_weekly_splits(api: Garmin) -> None:
             "intensityType",
             "distance",
             "duration",
-            "averageSpeed",
+            "averagePace",
             "averageHR",
             "maxHR",
             "averageRunCadence",
@@ -3430,8 +3450,14 @@ def export_weekly_splits(api: Garmin) -> None:
                     for split in splits_data["lapDTOs"]:
                         filtered_split = {}
                         for field in SPLIT_FIELDS:
+                            if field == "averagePace":
+                                if "averageSpeed" in split:
+                                    filtered_split[field] = speed_mps_to_pace_str(
+                                        split["averageSpeed"]
+                                    )
+                                continue
                             if field in split:
-                                filtered_split[field] = split[field]
+                                filtered_split[field] = round_one_decimal(split[field])
                         filtered_splits.append(filtered_split)
                 else:
                     print(f"      ⚠️ Unexpected splits data format: {type(splits_data)}")
